@@ -21,12 +21,12 @@ jobs:
        (github.event.pull_request.merged == true &&
         github.event.pull_request.base.ref == 'main' &&
         contains(github.event.pull_request.labels.*.name, 'release')))
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
     permissions:
       contents: write
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       PRERELEASE: ${{ inputs.prerelease == true }}
     outputs:
       stable: ${{ steps.metadata.outputs.stable }}
