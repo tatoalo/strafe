@@ -90,21 +90,28 @@ The diff may be truncated; explicitly state resulting uncertainty.\n\n'''
     request_body = json.dumps({'model': os.environ['LLM_PROVIDER_MODEL'],
         'messages': [{'role': 'user', 'content': prompt + json.dumps(context)}],
         'max_completion_tokens': 6000}).encode()
-    for attempt in range(3):
+    attempts = 4
+    for attempt in range(attempts):
         try:
             request = urllib.request.Request(os.environ['LLM_PROVIDER_URL'], data=request_body,
                 headers={'Content-Type': 'application/json',
                          'Authorization': 'Bearer ' + os.environ['LLM_PROVIDER_API_KEY']})
             with urllib.request.urlopen(request, timeout=120) as response:
-                body = json.load(response)
+                body = json.loads(response.read())
             content = body['choices'][0]['message']['content']
+            if isinstance(content, list):
+                content = ''.join(part.get('text', '') for part in content if isinstance(part, dict))
             if not isinstance(content, str) or not content.strip():
-                raise ValueError('Empty analysis')
+                raise ValueError('Empty analysis; response keys: ' + ', '.join(body))
             return content.strip()[:40000], True
-        except (urllib.error.URLError, KeyError, IndexError, ValueError, TimeoutError):
-            if attempt < 2:
-                time.sleep(2 ** attempt)
-    return 'AI analysis failed after three attempts. The factual Git report below is still available; review manually or rerun the workflow.', False
+        except urllib.error.HTTPError as error:
+            detail = error.read(2000).decode('utf-8', 'replace').strip()
+            print(f'AI analysis attempt {attempt + 1} failed: HTTP {error.code}: {detail}', file=sys.stderr)
+        except (urllib.error.URLError, KeyError, IndexError, ValueError, TimeoutError) as error:
+            print(f'AI analysis attempt {attempt + 1} failed: {type(error).__name__}: {error}', file=sys.stderr)
+        if attempt + 1 < attempts:
+            time.sleep(5 * (attempt + 1))
+    return f'AI analysis failed after {attempts} attempts. The factual Git report below is still available; review manually or rerun the workflow.', False
 
 
 def report(snapshot, invariants, commentary, ok, commits):
