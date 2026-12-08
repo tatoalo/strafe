@@ -10,6 +10,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 UPSTREAM = 'rileycx/strafe'
 REPOSITORY = 'tatoalo/strafe'
@@ -74,6 +75,15 @@ def issues():
     return [issue for page in json.loads(result.stdout) for issue in page if 'pull_request' not in issue]
 
 
+def pair_settled(existing, marker):
+    """A completed report, or a closed one, settles this exact upstream/fork pair."""
+    for issue in existing:
+        body = issue.get('body') or ''
+        if marker in body and (issue.get('state') == 'closed' or '<!-- analysis-status:complete -->' in body):
+            return True
+    return False
+
+
 def analysis(context):
     required = ['LLM_PROVIDER_URL', 'LLM_PROVIDER_MODEL', 'LLM_PROVIDER_API_KEY']
     if any(not os.environ.get(key) for key in required):
@@ -89,22 +99,50 @@ Potential regressions; Risk (low/medium/high/unknown) with reasons; Recommended 
 The diff may be truncated; explicitly state resulting uncertainty.\n\n'''
     request_body = json.dumps({'model': os.environ['LLM_PROVIDER_MODEL'],
         'messages': [{'role': 'user', 'content': prompt + json.dumps(context)}],
-        'max_completion_tokens': 6000}).encode()
-    for attempt in range(3):
+        # Reasoning models spend part of this budget before writing the report.
+        'max_completion_tokens': 24000}).encode()
+    attempts = 4
+    reason = 'unknown error'
+    session_id = f'ses_strafe_{uuid.uuid4().hex}'
+    for attempt in range(attempts):
         try:
             request = urllib.request.Request(os.environ['LLM_PROVIDER_URL'], data=request_body,
                 headers={'Content-Type': 'application/json',
-                         'Authorization': 'Bearer ' + os.environ['LLM_PROVIDER_API_KEY']})
-            with urllib.request.urlopen(request, timeout=120) as response:
-                body = json.load(response)
+                         'Authorization': 'Bearer ' + os.environ['LLM_PROVIDER_API_KEY'],
+                         'User-Agent': 'strafe-upstream-check/1.0',
+                         'x-opencode-session': session_id})
+            with urllib.request.urlopen(request, timeout=300) as response:
+                body = json.loads(response.read())
             content = body['choices'][0]['message']['content']
+            if isinstance(content, list):
+                content = ''.join(part.get('text', '') for part in content if isinstance(part, dict))
             if not isinstance(content, str) or not content.strip():
-                raise ValueError('Empty analysis')
+                choice = body['choices'][0]
+                reasoning = choice.get('message', {}).get('reasoning_content') or ''
+                raise ValueError(
+                    f"Empty analysis (finish_reason={choice.get('finish_reason')}, "
+                    f'reasoning_chars={len(reasoning)}); response keys: ' + ', '.join(body))
             return content.strip()[:40000], True
-        except (urllib.error.URLError, KeyError, IndexError, ValueError, TimeoutError):
-            if attempt < 2:
-                time.sleep(2 ** attempt)
-    return 'AI analysis failed after three attempts. The factual Git report below is still available; review manually or rerun the workflow.', False
+        except urllib.error.HTTPError as error:
+            detail = error.read(2000).decode('utf-8', 'replace').strip()
+            print(f'AI analysis attempt {attempt + 1} failed: HTTP {error.code}: {detail}', file=sys.stderr)
+            reason = f'HTTP {error.code}'
+            if error.code in (401, 403):
+                reason += '; the provider rejected the configured credentials'
+            # Retrying a rejected request or unknown model cannot succeed.
+            if 400 <= error.code < 500 and error.code != 429:
+                break
+        except (urllib.error.URLError, KeyError, IndexError, ValueError, TimeoutError) as error:
+            print(f'AI analysis attempt {attempt + 1} failed: {type(error).__name__}: {error}', file=sys.stderr)
+            reason = f'{type(error).__name__}: {error}'
+            # A reasoning model that exhausts its output budget will do so again.
+            if isinstance(error, ValueError) and 'Empty analysis' in str(error):
+                break
+        if attempt + 1 < attempts:
+            time.sleep(5 * (attempt + 1))
+    print(f'::warning::AI analysis unavailable: {reason}', file=sys.stderr)
+    return (f'AI analysis unavailable: {reason}. The factual Git report below is still available; '
+            'review manually or rerun the workflow after fixing the provider configuration.'), False
 
 
 def report(snapshot, invariants, commentary, ok, commits):
@@ -147,8 +185,9 @@ These are static checks, not runtime tests. They do not prove that private macOS
 {commits[:10000]}
 
 ---
-This issue is advisory. Closing it acknowledges the report; it does **not** mark upstream as merged.
-The next check derives incorporated changes from Git ancestry, not issue labels.
+This issue is advisory. Closing it acknowledges the report; the same upstream/fork pair will not
+be reported again until either side changes. Git ancestry, not issue labels, determines what is
+merged.
 '''
 
 
@@ -165,9 +204,8 @@ def main():
         return 0
     existing = [] if args.dry_run else issues()
     marker = f"<!-- strafe-upstream-report:{snapshot['upstream']}:{snapshot['fork']} -->"
-    if not args.force and any(marker in (issue['body'] or '') and
-        '<!-- analysis-status:complete -->' in (issue['body'] or '') for issue in existing):
-        print('This upstream/fork pair has already been analyzed.')
+    if not args.force and pair_settled(existing, marker):
+        print('This upstream/fork pair has already been analyzed or acknowledged.')
         return 0
     invariants = check_invariants(snapshot['tree']) if snapshot['clean'] else {}
     diff = git('diff', snapshot['base'], snapshot['upstream']).stdout
@@ -196,7 +234,9 @@ def main():
     else:
         result = gh(f'repos/{REPOSITORY}/issues', 'POST', payload)
     print('Report:', result['html_url'])
-    return 0 if ok else 1
+    # A provider outage should not fail the workflow: the factual report is published
+    # and labelled needs-attention. Git or GitHub failures still raise.
+    return 0
 
 
 if __name__ == '__main__':
