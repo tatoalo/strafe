@@ -12,6 +12,8 @@ After claiming a synthetic shortcut, Strafe can preserve Command on that utility
 
 The engine reads the current display/Space topology, cursor location, and limited window metadata to identify the target display and Mission Control overlays. It synthesizes Dock-swipe events to accelerate transitions. These input and window details are used locally and are not recorded or transmitted. Private macOS APIs mean compatibility can change with macOS updates.
 
+On macOS 27 the synthesizer also reads the global `com.apple.swipescrolldirection` boolean (Natural scrolling) when posting a swipe, to choose the posted gesture's sign. It is read-only, not cached, and not stored.
+
 Accessibility is needed to intercept gestures. It can be revoked in System Settings → Privacy & Security → Accessibility. The fork's bundle identifier is `com.tatoalo.strafe`.
 
 System UI detection reads only root child counts, machine identifiers, roles, and subroles using this same grant. It does not inspect app/window titles or descendant content. Dock connections (and WindowManager on macOS 27+) are warmed in the background at startup, after relevant lifecycle events, or after a failed input-time query. State is queried afresh only at a horizontal swipe's beginning or a candidate app-switcher shortcut, with a shared 5 ms messaging budget and at most 16 root children per host. There is no polling timer. Unknown or late results preserve native input. Earlier macOS versions retain the legacy window-layer check for Mission Control. Setting `STRAFE_OVERLAY_DIAGNOSTICS=1` logs at most 64 UI-state decisions with query durations and 16 modifier-cleanup repairs locally to stderr; it is off by default and records no input content.

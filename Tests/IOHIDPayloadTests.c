@@ -64,7 +64,7 @@ static void check_instant_switch(StrafeDirection direction) {
     assert(postedCount == (augmented ? 6 : 3));
     const int phases[] = {1, 2, 4};
     double sign = direction == StrafeDirectionRight ? 1 : -1;
-    if (augmented) sign = -sign;
+    if (strafe_posted_sign_reversed()) sign = -sign;
     for (unsigned i = 0; i < 3; i++) {
         CGEventRef event = postedEvents[i * (augmented ? 2 : 1)];
         assert(CGEventGetType(event) == 30);

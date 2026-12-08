@@ -37,6 +37,9 @@ bool strafe_cgs_available(void);
 
 // Runtime OS capability; macOS 27 requires augmented synthetic gestures.
 bool strafe_uses_iohid_payload(void);
+// True when posted horizontal progress/velocity must be negated: macOS 27 with
+// Natural scrolling on. Incoming real gestures are never reversed.
+bool strafe_posted_sign_reversed(void);
 bool strafe_event_moves_right(double progressOrVelocity);
 void strafe_clear_swipe_motion(CGEventRef event);
 
