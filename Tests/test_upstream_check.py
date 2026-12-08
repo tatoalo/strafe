@@ -63,6 +63,18 @@ class MergeAnalysisTests(unittest.TestCase):
         checks = upstream_check.check_invariants(self.git('rev-parse', 'HEAD'), cwd=self.root)
         self.assertFalse(any(checks.values()))
 
+    def test_pair_settled_by_complete_or_closed_report(self):
+        marker = '<!-- strafe-upstream-report:a:b -->'
+        complete = {'state': 'open', 'body': marker + '<!-- analysis-status:complete -->'}
+        closed = {'state': 'closed', 'body': marker + '<!-- analysis-status:failed -->'}
+        failed = {'state': 'open', 'body': marker + '<!-- analysis-status:failed -->'}
+        other = {'state': 'closed', 'body': '<!-- strafe-upstream-report:a:c -->'}
+        self.assertTrue(upstream_check.pair_settled([complete], marker))
+        self.assertTrue(upstream_check.pair_settled([closed], marker))
+        self.assertFalse(upstream_check.pair_settled([failed], marker))
+        self.assertFalse(upstream_check.pair_settled([other], marker))
+        self.assertFalse(upstream_check.pair_settled([{'state': 'closed', 'body': None}], marker))
+
 
 if __name__ == '__main__':
     unittest.main()
