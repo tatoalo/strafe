@@ -28,6 +28,8 @@ Configure these repository Actions secrets:
 | `LLM_PROVIDER_MODEL` | Provider model identifier |
 | `LLM_PROVIDER_URL` | Provider's Chat Completions-compatible endpoint |
 
+OpenCode Go works through its OpenAI-compatible endpoint: set `LLM_PROVIDER_URL` to `https://opencode.ai/inference/go/openai/v1/chat/completions`, `LLM_PROVIDER_MODEL` to `deepseek-v4.1-flash`, and the API key to an `oc_sk_...` key from a workspace with Go. The checker sends the required `x-opencode-session` header and a completion budget large enough for the model's reasoning.
+
 `Resources/SparklePublicKey.txt` is public and committed. Its private counterpart is kept in the local macOS Keychain under the Sparkle account `com.tatoalo.strafe` and in GitHub's encrypted secret. Back up the private key securely. Do not substitute another app's Sparkle public key or rotate both signing identities in one release.
 
 ## Publish a stable release

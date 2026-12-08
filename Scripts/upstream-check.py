@@ -10,6 +10,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 UPSTREAM = 'rileycx/strafe'
 REPOSITORY = 'tatoalo/strafe'
@@ -98,21 +99,29 @@ Potential regressions; Risk (low/medium/high/unknown) with reasons; Recommended 
 The diff may be truncated; explicitly state resulting uncertainty.\n\n'''
     request_body = json.dumps({'model': os.environ['LLM_PROVIDER_MODEL'],
         'messages': [{'role': 'user', 'content': prompt + json.dumps(context)}],
-        'max_completion_tokens': 6000}).encode()
+        # Reasoning models spend part of this budget before writing the report.
+        'max_completion_tokens': 24000}).encode()
     attempts = 4
     reason = 'unknown error'
+    session_id = f'ses_strafe_{uuid.uuid4().hex}'
     for attempt in range(attempts):
         try:
             request = urllib.request.Request(os.environ['LLM_PROVIDER_URL'], data=request_body,
                 headers={'Content-Type': 'application/json',
-                         'Authorization': 'Bearer ' + os.environ['LLM_PROVIDER_API_KEY']})
-            with urllib.request.urlopen(request, timeout=120) as response:
+                         'Authorization': 'Bearer ' + os.environ['LLM_PROVIDER_API_KEY'],
+                         'User-Agent': 'strafe-upstream-check/1.0',
+                         'x-opencode-session': session_id})
+            with urllib.request.urlopen(request, timeout=300) as response:
                 body = json.loads(response.read())
             content = body['choices'][0]['message']['content']
             if isinstance(content, list):
                 content = ''.join(part.get('text', '') for part in content if isinstance(part, dict))
             if not isinstance(content, str) or not content.strip():
-                raise ValueError('Empty analysis; response keys: ' + ', '.join(body))
+                choice = body['choices'][0]
+                reasoning = choice.get('message', {}).get('reasoning_content') or ''
+                raise ValueError(
+                    f"Empty analysis (finish_reason={choice.get('finish_reason')}, "
+                    f'reasoning_chars={len(reasoning)}); response keys: ' + ', '.join(body))
             return content.strip()[:40000], True
         except urllib.error.HTTPError as error:
             detail = error.read(2000).decode('utf-8', 'replace').strip()
@@ -126,6 +135,9 @@ The diff may be truncated; explicitly state resulting uncertainty.\n\n'''
         except (urllib.error.URLError, KeyError, IndexError, ValueError, TimeoutError) as error:
             print(f'AI analysis attempt {attempt + 1} failed: {type(error).__name__}: {error}', file=sys.stderr)
             reason = f'{type(error).__name__}: {error}'
+            # A reasoning model that exhausts its output budget will do so again.
+            if isinstance(error, ValueError) and 'Empty analysis' in str(error):
+                break
         if attempt + 1 < attempts:
             time.sleep(5 * (attempt + 1))
     print(f'::warning::AI analysis unavailable: {reason}', file=sys.stderr)
